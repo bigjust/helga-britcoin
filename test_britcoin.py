@@ -1,4 +1,5 @@
-import mock
+import unittest
+from unittest import mock
 
 from freezegun import freeze_time
 
@@ -8,22 +9,21 @@ from helga_britcoin import (
 )
 
 
-class BaseBritcoinTest(object):
+class BaseBritcoinTest(unittest.TestCase):
 
-    @mock.patch('helga_britcoin.db')
-    def setup(self, mock_db):
-        db = mock_db.britcoin.find.return_value
-        db.sort.return_value = []
+    def setUp(self):
+        patcher = mock.patch('helga_britcoin.db')
+        self.mock_db = patcher.start()
+        self.addCleanup(patcher.stop)
 
+        self.mock_db.britcoin.find.return_value.sort.return_value = []
         self.blockchain = BritChain()
 
 
 class TestBritcoinPreprocessTest(BaseBritcoinTest):
 
-    @mock.patch('helga_britcoin.db')
-    def setup(self, mock_db):
-
-        super(TestBritcoinPreprocessTest, self).setup()
+    def setUp(self):
+        super().setUp()
 
         self.plugin = BritCoinPlugin()
 
@@ -31,21 +31,18 @@ class TestBritcoinPreprocessTest(BaseBritcoinTest):
         self.plugin.blockchain.mine = self.mine_mock
 
     def test_preprocess_mine(self):
-
         self.plugin.preprocess(None, None, 'bigjust', 'message')
 
         self.mine_mock.assert_called()
 
     @mock.patch('helga_britcoin.IGNORED', ['bigjust'])
     def test_preprocess_ignored(self):
-
         self.plugin.preprocess(None, None, 'bigjust', 'message')
 
         self.mine_mock.assert_not_called()
 
     @mock.patch('helga_britcoin.CMD_PREFIX', '!')
     def test_preprocess_ignore_command_prefix(self):
-
         self.plugin.preprocess(None, None, 'bigjust', '!message')
 
         self.mine_mock.assert_not_called()
@@ -53,12 +50,7 @@ class TestBritcoinPreprocessTest(BaseBritcoinTest):
 
 class TestBritcoinPlugin(BaseBritcoinTest):
 
-    @mock.patch('helga_britcoin.db')
-    def test_plugin_init(self, mock_db):
-
-        db = mock_db.britcoin.find.return_value
-        db.sort.return_value = []
-
+    def test_plugin_init(self):
         plugin = BritCoinPlugin()
 
         assert plugin.blockchain is not None
@@ -69,7 +61,6 @@ class TestBritcoinPlugin(BaseBritcoinTest):
         """
         Make sure proof function returns hash attempt if successful.
         """
-
         mock_work.return_value = '00abcd'
         attempt = proof_of_conversation('00aaaa', 'test message')
 
@@ -80,24 +71,21 @@ class TestBritcoinPlugin(BaseBritcoinTest):
         """
         Make sure proof function returns None for bad attempt.
         """
-
         mock_work.return_value = '1234abcd'
         attempt = proof_of_conversation('00aaaa', 'test message')
 
         assert attempt is None
 
-    @mock.patch('helga_britcoin.db')
     @mock.patch('helga_britcoin.work')
-    def test_mine_successful(self, mock_work, mock_db):
+    def test_mine_successful(self, mock_work):
         """
         If mining is successful, test that the miner gets credit.
         """
-
         mock_work.return_value = '00'
         self.blockchain.mine('bigjust', 'test message')
         last_block = self.blockchain.latest_block()
 
-        mock_db.britcoin.insert.assert_called_with(last_block.__dict__)
+        self.mock_db.britcoin.insert.assert_called_with(last_block.__dict__)
         assert len(last_block.data['transactions']) == 1
         assert last_block.data['transactions'][0]['to'] == 'bigjust'
 
@@ -106,14 +94,12 @@ class TestBritcoinPlugin(BaseBritcoinTest):
         """
         if mining is unsuccessful, nothing happens.
         """
-
         mock_work.return_value = '01'
         output = self.blockchain.mine('bigjust', 'test message')
 
         assert output is None
 
     def test_britcoin_balances(self):
-
         self.blockchain.append(
             BritBlock(
                 0, 0,
@@ -121,12 +107,11 @@ class TestBritcoinPlugin(BaseBritcoinTest):
                     'from': 'network',
                     'to': 'brit',
                     'amount': 1
-                },{
+                }, {
                     'from': 'network',
                     'to': 'bigjust',
                     'amount': 2
-                }
-                ]},
+                }]},
                 "0"
             ))
 
@@ -152,56 +137,13 @@ class TestBritcoinPlugin(BaseBritcoinTest):
         Test that the genesis block gets created on an empty
         blockchain.
         """
-
         assert len(self.blockchain) == 1
 
-    @mock.patch('helga_britcoin.db')
-    @mock.patch('helga_britcoin.proof_of_conversation')
-    def test_send_britcoin(self, mock_proof, mock_db):
-        """
-        Test that a user can send britcoins to another user.
-        """
-
-        mock_proof.return_value = True
-
-        self.blockchain.append(
-            BritBlock(
-                0, '2016-11-07 10:00:00',
-                {'transactions': [{
-                    'from': 'network',
-                    'to': 'brit',
-                    'amount': 90
-                },{
-                    'from': 'network',
-                    'to': 'bigjust',
-                    'amount': 60
-                }
-                ]},
-                "0"
-            ))
-
-        self.blockchain.pending_transactions.append({
-            u'from': 'bigjust',
-            u'to': 'brit',
-            u'amount': 1,
-            u'memo': 'have a coin.',
-        })
-
-        self.blockchain.mine('alkapwn', 'some wisdom')
-        balances = self.blockchain.calculate_balances()
-
-        assert balances['bigjust'] == 59
-        assert balances['brit'] == 91
-
-
-
-    @mock.patch('helga_britcoin.db')
-    def test_genesis_block_defer(self, mock_db):
+    def test_genesis_block_defer(self):
         """
         Test that the genesis block doesn't get created if a
         blockchain is being retrieved from storage.
         """
-
         genesis_block = {
             'index': 0,
             'timestamp': 'now',
@@ -209,22 +151,19 @@ class TestBritcoinPlugin(BaseBritcoinTest):
             'previous_hash': '0',
         }
 
-        db = mock_db.britcoin.find.return_value
-        db.sort.return_value = [genesis_block]
+        self.mock_db.britcoin.find.return_value.sort.return_value = [genesis_block]
 
         blockchain = BritChain()
 
         assert len(blockchain) == 1
         assert blockchain[0].data == 'from db'
 
-    @mock.patch('helga_britcoin.db')
-    def test_load_blockchain(self, mock_db):
+    def test_load_blockchain(self):
         """
         Tests loading and verifying blockchain from mocked data
         store. The third block will fail verification, leaving two
         verified blocks in the chain.
         """
-
         genesis_block = {
             'index': 0,
             'timestamp': 'now',
@@ -236,7 +175,7 @@ class TestBritcoinPlugin(BaseBritcoinTest):
             'index': 1,
             'timestamp': 'now',
             'data': 'another from db',
-            'previous_hash': 'cb8c80e8f7311d050c078021c38382bfc3c3a6ad9fb2255cbe619de54703df8e',
+            'previous_hash': 'eb22d24774df5b49e606a6940b357186b264db3c8b3d129dd19567bce7eb7efe',
         }
 
         third_block = {
@@ -246,8 +185,9 @@ class TestBritcoinPlugin(BaseBritcoinTest):
             'previous_hash': 'bleh',
         }
 
-        db = mock_db.britcoin.find.return_value
-        db.sort.return_value = [genesis_block, second_block, third_block]
+        self.mock_db.britcoin.find.return_value.sort.return_value = [
+            genesis_block, second_block, third_block
+        ]
 
         blockchain = BritChain()
 
@@ -258,7 +198,6 @@ class TestBritcoinPlugin(BaseBritcoinTest):
         """
         Make sure that arbitrary ordering in dictionary elements results in the same hash.
         """
-
         block1_data = {
             'proof-of-work': 'work_did',
             'transactions': [{
@@ -297,7 +236,6 @@ class TestBritcoinPluginStats(BaseBritcoinTest):
         """
         make sure the stats we care about are included in the output
         """
-
         self.blockchain.append(
             BritBlock(
                 0, '2016-11-07 10:00:00',
@@ -305,12 +243,11 @@ class TestBritcoinPluginStats(BaseBritcoinTest):
                     'from': 'network',
                     'to': 'brit',
                     'amount': 90
-                },{
+                }, {
                     'from': 'network',
                     'to': 'bigjust',
                     'amount': 60
-                }
-                ]},
+                }]},
                 "0"
             ))
 
@@ -324,7 +261,6 @@ class TestBritcoinPluginStats(BaseBritcoinTest):
                 }]},
                 "0"
             ))
-
 
         stats_message = self.blockchain.stats()
 

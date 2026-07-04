@@ -4,17 +4,25 @@
 
 import datetime as date
 import hashlib
+import json
+import logging
+import warnings
+
 import humanize
-import pymongo
+from pymongo import ASCENDING
 
-from collections import defaultdict, OrderedDict
+from collections import defaultdict
 
-from helga import settings, log
+from helga import settings
 from helga.db import db
+
+# Suppress Helga's global shlex default warning; this plugin explicitly
+# sets shlex=True and does not rely on the framework-wide default.
+warnings.filterwarnings('ignore', category=FutureWarning, message='Command arg parsing will default to shlex')
 from helga.plugins import Command
 
 
-logger = log.getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 DIFFICULTY = int(getattr(settings, 'BRITCOIN_DIFFICULTY', 2))
 IGNORED = getattr(settings, 'IGNORED', [])
@@ -38,8 +46,8 @@ def work(prev_hash, message):
     hasher = hashlib.sha256()
 
     try:
-        hasher.update(prev_hash + message)
-    except UnicodeEncodeError:
+        hasher.update((prev_hash + message).encode('utf-8'))
+    except (UnicodeEncodeError, TypeError):
         return ''
 
     hash_attempt = hasher.hexdigest()
@@ -71,17 +79,14 @@ class BritBlock(object):
 
         sha = hashlib.sha256()
 
-        if isinstance(self.data, dict):
-            data = OrderedDict(sorted(self.data.items(), key=lambda t: t[0]))
-        else:
-            data = self.data
-
-        block_to_hash = str(self.index) +\
-            str(self.timestamp) +\
-            str(data) +\
+        block_to_hash = (
+            str(self.index) +
+            str(self.timestamp) +
+            json.dumps(self.data, sort_keys=True, separators=(',', ':')) +
             str(self.previous_hash)
+        )
 
-        sha.update(block_to_hash)
+        sha.update(block_to_hash.encode('utf-8'))
 
         return sha.hexdigest()
 
@@ -94,11 +99,11 @@ class BritChain(list):
         block.
         """
 
-        super(BritChain, self).__init__()
+        super().__init__()
 
         self.pending_transactions = []
 
-        for block in db.britcoin.find().sort([('index', pymongo.ASCENDING)]):
+        for block in db.britcoin.find().sort([('index', ASCENDING)]):
 
             potential_block = BritBlock(
                 block['index'],
@@ -127,7 +132,7 @@ class BritChain(list):
         When blocks are added to the chain, add the block to mongodb.
         """
 
-        super(BritChain, self).append(block)
+        super().append(block)
 
         if persist:
             logger.debug('adding block: {}'.format(block.__dict__))
@@ -173,14 +178,14 @@ class BritChain(list):
 
             # reward the miner
             self.pending_transactions.append(
-                { u'from': u'network', u'to': nick, u'amount': 1 }
+                {'from': 'network', 'to': nick, 'amount': 1}
             )
 
             # Now we can gather the data needed
             # to create the new block
             new_block_data = {
-                u'proof-of-work': unicode(proof),
-                u'transactions': list(self.pending_transactions)
+                'proof-of-work': proof,
+                'transactions': list(self.pending_transactions)
             }
 
             new_block_index = last_block.index + 1
@@ -221,7 +226,7 @@ class BritChain(list):
         blockchain_end = timestamp2datetime(self[-1].timestamp)
         total_duration = blockchain_start - blockchain_end
 
-        return u'{} britcoins | {} per britcoin'.format(
+        return '{} britcoins | {} per britcoin'.format(
             coins_mined,
             humanize.naturaldelta(total_duration.total_seconds() / coins_mined)
         )
@@ -230,11 +235,13 @@ class BritChain(list):
 class BritCoinPlugin(Command):
 
     command = 'britcoin'
+    aliases = ['bc']
     help = "subcommands: stats, send, balances, balance"
+    shlex = True
 
     def __init__(self, *args, **kwargs):
 
-        super(BritCoinPlugin, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
         self.blockchain = BritChain()
 
@@ -267,10 +274,10 @@ class BritCoinPlugin(Command):
             output = self.blockchain.stats()
 
         if args[0] == 'send':
-            output = u'bug bigjust to implement this.'
+            output = 'send is not yet implemented.'
 
             if len(args) != 3:
-                output = u'usage: send <nick> <number of britcoins>'
+                output = 'usage: send <nick> <number of britcoins>'
 
         if args[0] == 'balance':
             balances = self.blockchain.calculate_balances()
@@ -282,7 +289,7 @@ class BritCoinPlugin(Command):
             )
 
         if args[0] == 'balances':
-            for chain_nick, balance in self.blockchain.calculate_balances().iteritems():
+            for chain_nick, balance in self.blockchain.calculate_balances().items():
                 if chain_nick == 'network':
                     continue
 
